@@ -1,5 +1,5 @@
 // MKW_GPU_CLOCKS (auto|peak|standard|off|ab; default auto: peak on a discrete AMD GPU on Linux, standard on the Steam
-// Deck, off elsewhere): the
+// Deck; on Windows a discrete AMD GPU gets the clock keeper at the end of this file; off elsewhere): on Linux the
 // clocks of an AMD GPU held at a stable pstate for the whole run, through the kernel's context op
 // AMDGPU_CTX_OP_SET_STABLE_PSTATE on a context of our own (libdrm_amdgpu, loaded at run time; the op the profilers
 // use, no root needed). The kernel drops it when the process ends.
@@ -254,6 +254,9 @@ void vk_pstate_activity(void) {}
 #include "../spv/clk_busy_spv.h"
 
 #define WIN_CLK_GROUPS 2048u
+// No pulses once nothing was submitted for this long (a minimized window, a load): the clock is only worth holding
+// between the frames of a game that is drawing, and a laptop's GPU would otherwise run compute at about 2/3 duty.
+#define WIN_CLK_QUIET_NS 100000000ull
 
 static struct {
     int mode;                    // 0 off, 1 hold/fill, -1 ab (active in B blocks)
@@ -335,6 +338,10 @@ static void pstate_worker(void *arg) {
         uint64_t now = plat_now_ns();
         if (last && now >= last && (now - last) < (uint64_t)W.idle_us * 1000ull) {
             plat_wait_ns(400000ull);
+            continue;
+        }
+        if (!last || now - last > WIN_CLK_QUIET_NS) {   // not drawing (yet): leave the clock to the driver
+            plat_wait_ns(5000000ull);
             continue;
         }
         if (!submit_pulse(W.iters, NULL)) {
@@ -446,6 +453,8 @@ void vk_pstate_shutdown(void) {
         plat_thread_join(W.thr);
         W.thr = NULL;
     }
+    // a pulse whose 200 ms fence wait timed out may still run: its pool, pipeline and buffer go only after it
+    if (W.queue) vkQueueWaitIdle(W.queue);
     destroy_win_objects();
 }
 #else
