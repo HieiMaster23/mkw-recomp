@@ -39,13 +39,14 @@ typedef struct {
 } WbRead;
 
 // ---------------------------------------------------------------- eager write-backs
-// MKW_EAGER_WB (default 1; "ab"): the readback of a pitch or small target (wb_at_fence) the CPU has had written back
+// MKW_EAGER_WB (default 0, opt-in; "ab"): the readback of a pitch or small target (wb_at_fence) the CPU has had written back
 // before is recorded at the end of the submission that renders it, into staging memory, so the write-back after the
 // CPU's fence wait copies rows from there without a GPU round trip. That round trip (the copy in an upload batch, sent
 // and waited for) went behind every submission already queued: with the game running ahead of the GPU (MKW_FENCE_EARLY,
 // MKW_FENCE_AHEAD) the game's main thread waited 27 % of its wall time there, in vk_upload_flush under
 // vk_texture_write_back_small, for the animation textures of MKW's instanced characters (ahead-chains1001, 24-kart
-// Grand Prix, 27/11/2026).
+// Grand Prix, 27/11/2026). Off by default: while on, every later render of a target the CPU once read records a copy
+// whether or not the CPU reads it that frame, and the in-run A/B on that machine stayed within noise.
 typedef struct { Region g; NVNcopyRegion r; TexRead rd; } EwbItem;
 struct TexEwb { uint64_t fence, seq; int n; EwbItem it[]; };
 static Tex **ew_pend;   // tex lock: rendered in the submission being recorded, to read back at its end
@@ -63,7 +64,7 @@ static void ewb_free(void *arg) {   // completion thread, or the consumer: the s
 
 void ewb_note_locked(Tex *e) {
     if (ewb_mode < 0) {
-        ewb_mode = rt_knob("EAGER_WB", "1");
+        ewb_mode = rt_knob("EAGER_WB", "0");
         rt_log("vk: pitch and small render targets the CPU reads are read back at their submission's end%s (MKW_EAGER_WB)",
                !ewb_mode ? ": off" : ewb_mode == 2 ? " in the B blocks" : "");
     }
