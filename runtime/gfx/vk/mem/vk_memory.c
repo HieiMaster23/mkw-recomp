@@ -163,7 +163,9 @@ int vk_pool_needs_drain(const pool_t *p) {
     return need;
 }
 
-void vk_pool_fini(pool_t *p) {
+void vk_pool_fini(pool_t *p) { vk_pool_fini_ex(p, 0); }
+
+void vk_pool_fini_ex(pool_t *p, int defer) {
     VkCtx *c = vk_ctx();
     if (!c) return;
     pidx_ent e;
@@ -196,12 +198,12 @@ void vk_pool_fini(pool_t *p) {
     // submissions issued so far are done, without holding the game (the idle wait cost ~24 ms per finalize while
     // loading a course, live35).
     int guest_storage = r->kind == POOL_IMPORT && r->mem;   // not a shadow, nor a lazy pool never backed
-    if (r->used && guest_storage) {
+    if (r->used && guest_storage && !defer) {
         vk_upload_flush(1);
         vk_queue_lock();
         vkQueueWaitIdle(c->gfx_queue);
         vk_queue_unlock();
-    } else if (r->used && r->kind != POOL_VIRT) {
+    } else if (r->used && (r->kind != POOL_VIRT || defer)) {
         vk_upload_flush(1);
     }
     vk_mem_collect();
@@ -210,7 +212,7 @@ void vk_pool_fini(pool_t *p) {
     // A shadow or physical pool's storage goes once the GPU is done with what was submitted: the game used the pool last
     // before its wait, so neither the submission being recorded nor a queued one names it. Waiting for the next
     // submission instead held freed storage while loading, and a staging buffer found the host heap full (rt-b0).
-    if (r->mbuf) mirror_retiring(r), vk_completion_add(vk_sync_issued() + 1, mirror_retire, r);
+    if (r->mbuf || (defer && r->used && guest_storage)) mirror_retiring(r), vk_completion_add(vk_sync_issued() + 1, mirror_retire, r);
     else if (r->used && !guest_storage && r->kind != POOL_VIRT) {
         if (vk_guard_on()) {
             uint64_t part, f = vk_sync_issued_pair(&part);
