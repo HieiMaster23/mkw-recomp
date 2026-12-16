@@ -831,16 +831,25 @@ static int vk_be_pool_init(pool_t *p) { vk_sync_start(); return vk_pool_init(p);
 // Only a pool whose GPU storage is guest memory drains the replay queue: the guest gets that storage back on return. The
 // others leave the index now and their storage goes once the GPU is done with what was submitted (vk_pool_fini); the game frees
 // a pool only after waiting for the GPU's last use of it. Draining cost ~24 ms per finalize while loading (live35).
+// MKW_POOL_FINI_DEFER (default 1; 0 drains as before; "ab"): a pool over guest memory no longer drains the queue nor
+// waits for the GPU to go idle either. By the same NVN rule the game waited for the GPU's last use before it frees the
+// pool, and here its fences cover the replay too, so the submissions still queued do not name it (one that did would
+// find no pool, bind nothing and be logged: vk_memory.c n_gone_hits); its buffer goes once the submission being recorded
+// is done (vk_pool_fini_ex). The drain cost 3.2 s over a 200 s 24-kart VS route race, 408 waits of 7.8 ms on the game's
+// threads, behind other threads' frame submissions that had nothing to do with the pool (MKWR-2, 16/12/2026).
 static void vk_be_pool_fini(pool_t *p) {
+    static int defer_mode = -1;
+    if (defer_mode < 0) defer_mode = rt_knob("POOL_FINI_DEFER", "1");
+    int defer = gfx_replay_async() && RT_KNOB_ON(defer_mode);
     vk_sync_start();
-    if (vk_pool_needs_drain(p)) replay_drain(DR_POOL_FINI);
+    if (!defer && vk_pool_needs_drain(p)) replay_drain(DR_POOL_FINI);
     else if (gfx_replay_async()) {
         plat_mutex_lock(&rl);
         dr_calls[DR_POOL_FINI]++, dr_tcalls[DR_POOL_FINI]++;
         plat_mutex_unlock(&rl);
     }
     vk_present_drain();
-    vk_pool_fini(p);
+    vk_pool_fini_ex(p, defer);
 }
 // MapVirtual changes the page table at the call, as NVN does on the CPU timeline; the game remaps pages only once the
 // GPU is done with them. A drain made the loading wait for the queued replays, 94 times and 2.4 s over a course load
