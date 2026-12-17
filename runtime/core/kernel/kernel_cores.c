@@ -24,7 +24,12 @@ static int g_cores_on = -1, g_num_gate, g_held, g_held_max;
 int cores_enabled(void) {
     if (g_cores_on < 0) {
         g_cores_on = !cfg_bool("MKW_FREE_CORES");   // "0" keeps the gate, like unset
-        g_num_gate = g_cores_on ? rt_knob("CORE_NUM_GATE", "0") : 0;
+        // Only the threads that read their core number take a core (MKW_CORE_NUM_GATE, default on): the rest run
+        // without one. In a 24-kart race on the 8C/16T box that is 8 guest threads on 6 virtual cores, and it measured
+        // -0.58 and -0.06 ms a frame in the two orders of one A/B (coreng_ab: 20.46 off against 19.88 on; coreng_ba:
+        // 19.76 off against 19.70 on) with the slow frames 83.7 -> 78.8 % in the second. "0" keeps the gate on every
+        // thread, as before.
+        g_num_gate = g_cores_on ? rt_knob("CORE_NUM_GATE", "1") : 0;
         diag_init();
         ap_init();
         if (g_num_gate)
