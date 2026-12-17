@@ -28,12 +28,19 @@
 //   although the GPU was busy 1.6-4.5 ms less (tl60a/tl60b, GTX 1050 Ti with MKW_FPS=60). A prescan rules out first
 //   the ops the walk could not leave once chunks are out (samples-passed reports and resets), keeps cuts for the
 //   queue switches and lists the texture slots, all checked before the walk (MKW_REPLAY_PAR_PRECHECK).
-// - A serial head (MKW_REPLAY_PAR_HEAD, 256 draws; 0 off): the replay thread records the submission's start itself,
-//   as the serial replay does (its first part sent after MKW_SPLIT_US), up to the first target change after that many
-//   draws; the prescan and the slot check then run while the GPU works on it. Before them, the GPU waited for both
-//   and for chunk 0 on another thread: it began 5.4-6.3 ms after the game's last submit against ~2.4 serial, and the
-//   frame was +3.8 ms with chunks (pp63a/pp63b, GTX 1050 Ti, 1 player, MKW_FPS=60). With the head it begins 1.5-2.4
-//   ms after, as serial, and the frame is +0.28 ms with the scene balanced, within noise (hd3a/hd3b).
+// - A serial head (MKW_REPLAY_PAR_HEAD, off by default; N draws, or 256 for a bare "1"): the replay thread records the
+//   submission's start itself, as the serial replay does (its first part sent after MKW_SPLIT_US), up to the first
+//   target change after that many draws; the prescan and the slot check then run while the GPU works on it. Before
+//   them, the GPU waited for both and for chunk 0 on another thread: it began 5.4-6.3 ms after the game's last submit
+//   against ~2.4 serial, and the frame was +3.8 ms with chunks (pp63a/pp63b, GTX 1050 Ti, 1 player, MKW_FPS=60). With
+//   the head it begins 1.5-2.4 ms after, as serial, and the frame is +0.28 ms with the scene balanced, within noise
+//   (hd3a/hd3b). That was before MKW_REPLAY_PAR_PIPE, which hands each chunk out as the walk passes its end: the first
+//   chunk is now handed out 0.06 ms after the walk begins and recorded 0.96 ms after that, so the GPU starts early
+//   without the head and the head only keeps 220 draws (1.85 ms of a race frame) serial on the replay thread.
+//   A/B against itself in race 2026-12-17 (24-kart VS, Toad Factory -> Acorn Heights, 8 s blocks): frame -0.51 ms in
+//   the A B A B order and -1.26 ms inverted, median -0.24 / -2.11, p95 -0.72 / +0.60, 1% low 10.6 -> 16.6 fps then
+//   15.3 -> 10.5. The mean and the median win in both orders, the tails split: off by default, since the mean of a
+//   frame is what the game's clock is made of.
 // MKW_REPLAY_WALK=1 (diagnosis): the walk alone, timed, without chunks.
 #include <math.h>
 #include <stdlib.h>
@@ -984,8 +991,8 @@ static void setup(void) {
     // draws of the serial head (with PIPE and threads); 0: none; "ab[:N]": N in the A blocks, none in the B blocks
     e = cfg_get("MKW_REPLAY_PAR_HEAD");
     P.head_ab = e && !strncmp(e, "ab", 2);
-    if (P.head_ab) e = e[2] == ':' ? e + 3 : NULL;
-    P.head_draws = e ? atoi(e) : 256;
+    if (P.head_ab) P.head_draws = e[2] == ':' ? atoi(e + 3) : 256;
+    else P.head_draws = e && *e ? atoi(e) == 1 ? 256 : atoi(e) : 0;
     e = cfg_get("MKW_REPLAY_PAR_THREADS");   // threads besides the replay thread
     uint32_t cpus = plat_cpu_count();
     // 5 from 12 logical CPUs: in a 2-player race the replay waited 6.3 ms a frame for its chunks with the 3 threads
